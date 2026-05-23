@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Load Balancer Dashboard</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+    <style>
+        :root { --bs-body-bg: #0f172a; --bs-body-color: #e2e8f0; }
+        body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; }
+        .card-header { background: #1e293b; border-bottom: 1px solid #334155; font-weight: 600; }
+        .stat-card { text-align: center; padding: 1.25rem; }
+        .stat-value { font-size: 2rem; font-weight: 700; line-height: 1.2; }
+        .stat-label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-top: 0.25rem; }
+        .server-card { padding: 1rem; border-radius: 8px; background: #0f172a; border: 1px solid #334155; margin-bottom: 0.75rem; transition: all 0.3s; }
+        .server-card:hover { border-color: #3b82f6; }
+        .badge-healthy { background: #059669; } .badge-unhealthy { background: #dc2626; }
+        .badge-algo { background: #7c3aed; }
+        .request-row { font-size: 0.85rem; padding: 0.4rem 0; border-bottom: 1px solid #1e293b; }
+        .status-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+        .dot-green { background: #10b981; box-shadow: 0 0 6px #10b981; }
+        .dot-red { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+        .btn-algo { border-radius: 20px; padding: 0.35rem 1rem; font-size: 0.85rem; margin: 0.15rem; transition: all 0.2s; }
+        .btn-algo.active { background: #3b82f6; border-color: #3b82f6; color: #fff; }
+        .btn-algo:not(.active) { background: transparent; border-color: #475569; color: #94a3b8; }
+        .btn-algo:not(.active):hover { border-color: #3b82f6; color: #e2e8f0; }
+        .pulse { animation: pulse 2s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .header-bar { background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%); border-bottom: 1px solid #334155; padding: 1rem 0; margin-bottom: 1.5rem; }
+        .connection-status { font-size: 0.8rem; }
+    </style>
+</head>
+<body>
+    <div class="header-bar">
+        <div class="container-fluid px-4">
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <h4 class="mb-0"><i class="bi bi-diagram-3-fill text-primary"></i> Load Balancer Dashboard</h4>
+                    <small class="text-secondary">Real-time monitoring &amp; control</small>
+                </div>
+                <div class="connection-status">
+                    <span id="connStatus" class="badge bg-secondary"><i class="bi bi-wifi-off"></i> Connecting...</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container-fluid px-4">
+        <!-- Stats Row -->
+        <div class="row g-3 mb-4">
+            <div class="col-md-2">
+                <div class="card stat-card">
+                    <div class="stat-value text-primary" id="totalRequests">0</div>
+                    <div class="stat-label">Total Requests</div>
+                </div>
+            </div>
+            <div class="col-md-2">
+                <div class="card stat-card">
+                    <div class="stat-value text-success" id="healthyServers">0/0</div>
+                    <div class="stat-label">Healthy Servers</div>
+                </div>
+            </div>
+            <div class="col-md-2">
+                <div class="card stat-card">
+                    <div class="stat-value text-danger" id="totalErrors">0</div>
+                    <div class="stat-label">Total Errors</div>
+                </div>
+            </div>
+            <div class="col-md-2">
+                <div class="card stat-card">
+                    <div class="stat-value text-warning" id="rateLimited">0</div>
+                    <div class="stat-label">Rate Limited</div>
+                </div>
+            </div>
+            <div class="col-md-2">
+                <div class="card stat-card">
+                    <div class="stat-value text-info" id="circuitBroken">0</div>
+                    <div class="stat-label">Circuit Broken</div>
+                </div>
+            </div>
+            <div class="col-md-2">
+                <div class="card stat-card">
+                    <div class="stat-value"><span class="badge badge-algo" id="currentAlgo">ROUND_ROBIN</span></div>
+                    <div class="stat-label">Algorithm</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Algorithm Selector -->
+        <div class="row g-3 mb-4">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header"><i class="bi bi-gear-fill"></i> Algorithm Selector</div>
+                    <div class="card-body py-2" id="algoButtons"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-3 mb-4">
+            <!-- Servers Panel -->
+            <div class="col-md-5">
+                <div class="card h-100">
+                    <div class="card-header"><i class="bi bi-hdd-stack-fill"></i> Backend Servers</div>
+                    <div class="card-body" id="serverList" style="max-height: 400px; overflow-y: auto;"></div>
+                </div>
+            </div>
+
+            <!-- Request Distribution Chart -->
+            <div class="col-md-4">
+                <div class="card h-100">
+                    <div class="card-header"><i class="bi bi-pie-chart-fill"></i> Request Distribution</div>
+                    <div class="card-body d-flex align-items-center justify-content-center">
+                        <canvas id="distributionChart" style="max-height: 320px;"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Latency Chart -->
+            <div class="col-md-3">
+                <div class="card h-100">
+                    <div class="card-header"><i class="bi bi-speedometer2"></i> Avg Latency (ms)</div>
+                    <div class="card-body d-flex align-items-center justify-content-center">
+                        <canvas id="latencyChart" style="max-height: 320px;"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Recent Requests -->
+        <div class="row g-3 mb-4">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header"><i class="bi bi-list-ul"></i> Recent Requests</div>
+                    <div class="card-body p-2" id="recentRequests" style="max-height: 250px; overflow-y: auto; font-family: monospace;"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Test Panel -->
+        <div class="row g-3 mb-4">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header"><i class="bi bi-lightning-fill"></i> Send Test Requests</div>
+                    <div class="card-body">
+                        <div class="row align-items-end g-2">
+                            <div class="col-auto">
+                                <label class="form-label text-secondary" style="font-size:0.85rem">Count</label>
+                                <input type="number" id="reqCount" class="form-control form-control-sm bg-dark text-light border-secondary" value="10" min="1" max="1000" style="width:100px">
+                            </div>
+                            <div class="col-auto">
+                                <label class="form-label text-secondary" style="font-size:0.85rem">Delay (ms)</label>
+                                <input type="number" id="reqDelay" class="form-control form-control-sm bg-dark text-light border-secondary" value="100" min="0" max="5000" style="width:100px">
+                            </div>
+                            <div class="col-auto">
+                                <button class="btn btn-primary btn-sm" onclick="sendTestRequests()"><i class="bi bi-send-fill"></i> Send Requests</button>
+                            </div>
+                            <div class="col-auto">
+                                <button class="btn btn-outline-danger btn-sm" onclick="sendBurstRequests()"><i class="bi bi-lightning-charge-fill"></i> Burst (trigger rate limit)</button>
+                            </div>
+                            <div class="col-auto">
+                                <button class="btn btn-outline-warning btn-sm" onclick="resetMetrics()" title="Zero out all counters so you can compare algorithm distributions cleanly"><i class="bi bi-arrow-counterclockwise"></i> Reset Metrics</button>
+                            </div>
+                            <div class="col-auto" id="testStatus"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const ALGORITHMS = ['ROUND_ROBIN', 'WEIGHTED_ROUND_ROBIN', 'LEAST_CONNECTIONS', 'IP_HASH', 'RANDOM'];
+        const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
+        let currentAlgorithm = 'ROUND_ROBIN';
+        let distributionChart, latencyChart;
+
+        function initCharts() {
+            distributionChart = new Chart(document.getElementById('distributionChart'), {
+                type: 'doughnut',
+                data: { labels: [], datasets: [{ data: [], backgroundColor: COLORS, borderWidth: 0 }] },
+                options: {
+                    responsive: true, maintainAspectRatio: true,
+                    plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8', padding: 12, font: { size: 11 } } } },
+                    cutout: '65%'
+                }
+            });
+
+            latencyChart = new Chart(document.getElementById('latencyChart'), {
+                type: 'bar',
+                data: { labels: [], datasets: [{ label: 'Avg Latency', data: [], backgroundColor: COLORS, borderRadius: 6 }] },
+                options: {
+                    responsive: true, maintainAspectRatio: true, indexAxis: 'y',
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } },
+                        y: { ticks: { color: '#94a3b8' }, grid: { display: false } }
+                    }
+                }
+            });
+        }
+
+        function initAlgoButtons() {
+            const container = document.getElementById('algoButtons');
+            ALGORITHMS.forEach(algo => {
+                const btn = document.createElement('button');
+                btn.className = 'btn btn-algo' + (algo === currentAlgorithm ? ' active' : '');
+                btn.textContent = algo.replace(/_/g, ' ');
+                btn.onclick = () => switchAlgorithm(algo);
+                btn.id = 'btn-' + algo;
+                container.appendChild(btn);
+            });
+        }
+
+        async function switchAlgorithm(algo) {
+            try {
+                await fetch('/api/algorithm/' + algo, { method: 'PUT' });
+                currentAlgorithm = algo;
+                ALGORITHMS.forEach(a => {
+                    const btn = document.getElementById('btn-' + a);
+                    btn.classList.toggle('active', a === algo);
+                });
+            } catch (e) { console.error('Failed to switch algorithm:', e); }
+        }
+
+        function updateDashboard(data) {
+            document.getElementById('totalRequests').textContent = data.totalRequests || 0;
+            document.getElementById('healthyServers').textContent = (data.healthyServers || 0) + '/' + (data.totalServers || 0);
+            document.getElementById('totalErrors').textContent = data.totalErrors || 0;
+            document.getElementById('rateLimited').textContent = data.totalRateLimited || 0;
+            document.getElementById('circuitBroken').textContent = data.totalCircuitBroken || 0;
+            document.getElementById('currentAlgo').textContent = (data.algorithm || 'ROUND_ROBIN').replace(/_/g, ' ');
+            currentAlgorithm = data.algorithm || 'ROUND_ROBIN';
+
+            if (data.servers) {
+                updateServerList(data.servers);
+                updateCharts(data.servers);
+            }
+            if (data.recentRequests) updateRecentRequests(data.recentRequests);
+        }
+
+        function updateServerList(servers) {
+            const container = document.getElementById('serverList');
+            container.innerHTML = servers.map(s => `
+                <div class="server-card">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <div>
+                            <span class="status-dot ${s.healthy ? 'dot-green' : 'dot-red'}"></span>
+                            <strong>${s.name}</strong>
+                            <span class="badge ${s.healthy ? 'badge-healthy' : 'badge-unhealthy'} ms-2">${s.healthy ? 'HEALTHY' : 'DOWN'}</span>
+                        </div>
+                        <small class="text-secondary">${s.url}</small>
+                    </div>
+                    <div class="row g-2" style="font-size:0.8rem">
+                        <div class="col-3"><span class="text-secondary">Requests:</span> <strong>${s.totalRequests}</strong></div>
+                        <div class="col-3"><span class="text-secondary">Active:</span> <strong>${s.activeConnections}</strong></div>
+                        <div class="col-3"><span class="text-secondary">Latency:</span> <strong>${s.avgLatencyMs}ms</strong></div>
+                        <div class="col-3"><span class="text-secondary">Weight:</span> <strong>${s.weight}</strong></div>
+                    </div>
+                    <div class="progress mt-2" style="height:4px; background:#0f172a">
+                        <div class="progress-bar ${s.healthy ? 'bg-success' : 'bg-danger'}" style="width:${Math.min(100, s.totalRequests)}%"></div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function updateCharts(servers) {
+            const names = servers.map(s => s.name);
+            const requests = servers.map(s => s.totalRequests);
+            const latencies = servers.map(s => s.avgLatencyMs);
+
+            distributionChart.data.labels = names;
+            distributionChart.data.datasets[0].data = requests;
+            distributionChart.data.datasets[0].backgroundColor = COLORS.slice(0, names.length);
+            distributionChart.update('none');
+
+            latencyChart.data.labels = names;
+            latencyChart.data.datasets[0].data = latencies;
+            latencyChart.data.datasets[0].backgroundColor = COLORS.slice(0, names.length);
+            latencyChart.update('none');
+        }
+
+        function updateRecentRequests(requests) {
+            const container = document.getElementById('recentRequests');
+            container.innerHTML = requests.map(r => {
+                const time = new Date(r.timestamp).toLocaleTimeString();
+                const statusColor = r.statusCode < 400 ? '#10b981' : r.statusCode < 500 ? '#f59e0b' : '#ef4444';
+                return `<div class="request-row d-flex justify-content-between px-2">
+                    <span><span class="text-secondary">${time}</span> <span class="text-info">${r.clientIp}</span> → <strong>${r.server}</strong></span>
+                    <span><span style="color:${statusColor}">${r.statusCode}</span> <span class="text-secondary">${r.latencyMs}ms</span></span>
+                </div>`;
+            }).join('');
+        }
+
+        function connectWebSocket() {
+            const socket = new SockJS('/ws');
+            const client = Stomp.over(socket);
+            client.debug = null;
+
+            client.connect({}, function () {
+                document.getElementById('connStatus').innerHTML = '<i class="bi bi-wifi"></i> Connected';
+                document.getElementById('connStatus').className = 'badge bg-success';
+                client.subscribe('/topic/metrics', function (message) {
+                    const data = JSON.parse(message.body);
+                    updateDashboard(data);
+                });
+            }, function () {
+                document.getElementById('connStatus').innerHTML = '<i class="bi bi-wifi-off"></i> Disconnected';
+                document.getElementById('connStatus').className = 'badge bg-danger';
+                setTimeout(connectWebSocket, 3000);
+            });
+        }
+
+        async function fetchInitialData() {
+            try {
+                const res = await fetch('/api/stats');
+                const data = await res.json();
+                updateDashboard(data);
+            } catch (e) { console.log('Waiting for server...'); }
+        }
+
+        async function sendTestRequests() {
+            const count = parseInt(document.getElementById('reqCount').value) || 10;
+            const delay = parseInt(document.getElementById('reqDelay').value) || 100;
+            const status = document.getElementById('testStatus');
+            status.innerHTML = '<span class="badge bg-primary pulse">Sending...</span>';
+
+            let success = 0, fail = 0;
+            for (let i = 0; i < count; i++) {
+                try {
+                    const res = await fetch('/proxy/api/data');
+                    if (res.ok) success++; else fail++;
+                } catch { fail++; }
+                if (delay > 0 && i < count - 1) await new Promise(r => setTimeout(r, delay));
+            }
+            status.innerHTML = `<span class="badge bg-success">${success} OK</span> <span class="badge bg-danger">${fail} Failed</span>`;
+        }
+
+        async function sendBurstRequests() {
+            const status = document.getElementById('testStatus');
+            status.innerHTML = '<span class="badge bg-warning text-dark pulse">Bursting...</span>';
+            const promises = [];
+            for (let i = 0; i < 200; i++) {
+                promises.push(fetch('/proxy/api/data').catch(() => ({ ok: false })));
+            }
+            const results = await Promise.all(promises);
+            const ok = results.filter(r => r.ok).length;
+            const limited = results.length - ok;
+            status.innerHTML = `<span class="badge bg-success">${ok} OK</span> <span class="badge bg-warning text-dark">${limited} Rate Limited</span>`;
+        }
+
+        async function resetMetrics() {
+            const status = document.getElementById('testStatus');
+            status.innerHTML = '<span class="badge bg-warning text-dark pulse">Resetting...</span>';
+            try {
+                const res = await fetch('/api/metrics/reset', { method: 'POST' });
+                if (res.ok) {
+                    status.innerHTML = '<span class="badge bg-success">Metrics reset</span>';
+                    // Immediately pull fresh stats so the UI reflects zeros even before
+                    // the next WebSocket tick arrives (up to 1s later).
+                    fetchInitialData();
+                } else {
+                    status.innerHTML = '<span class="badge bg-danger">Reset failed</span>';
+                }
+            } catch (e) {
+                status.innerHTML = '<span class="badge bg-danger">Reset failed</span>';
+            }
+        }
+
+        initCharts();
+        initAlgoButtons();
+        fetchInitialData();
+        connectWebSocket();
+    </script>
+</body>
+</html>

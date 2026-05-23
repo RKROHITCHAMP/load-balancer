@@ -1,0 +1,67 @@
+version: '3.8'
+
+services:
+  backend-1:
+    build: ./backend-server
+    container_name: backend-server-1
+    environment:
+      - SERVER_PORT=8080
+      - BACKEND_NAME=server-1
+    ports:
+      - "8081:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  backend-2:
+    build: ./backend-server
+    container_name: backend-server-2
+    environment:
+      - SERVER_PORT=8080
+      - BACKEND_NAME=server-2
+    ports:
+      - "8082:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  backend-3:
+    build: ./backend-server
+    container_name: backend-server-3
+    environment:
+      - SERVER_PORT=8080
+      - BACKEND_NAME=server-3
+    ports:
+      - "8083:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  load-balancer:
+    build: ./balancer
+    container_name: load-balancer
+    environment:
+      - LOADBALANCER_SERVERS_0_URL=http://backend-1:8080
+      - LOADBALANCER_SERVERS_0_NAME=server-1
+      - LOADBALANCER_SERVERS_0_WEIGHT=1
+      - LOADBALANCER_SERVERS_1_URL=http://backend-2:8080
+      - LOADBALANCER_SERVERS_1_NAME=server-2
+      - LOADBALANCER_SERVERS_1_WEIGHT=2
+      - LOADBALANCER_SERVERS_2_URL=http://backend-3:8080
+      - LOADBALANCER_SERVERS_2_NAME=server-3
+      - LOADBALANCER_SERVERS_2_WEIGHT=1
+    ports:
+      - "8080:8080"
+    depends_on:
+      backend-1:
+        condition: service_healthy
+      backend-2:
+        condition: service_healthy
+      backend-3:
+        condition: service_healthy

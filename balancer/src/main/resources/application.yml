@@ -1,0 +1,53 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  application:
+    name: load-balancer
+
+loadbalancer:
+  algorithm: ROUND_ROBIN
+  health-check:
+    enabled: true
+    interval-ms: 5000
+    timeout-ms: 2000
+    unhealthy-threshold: 3
+    healthy-threshold: 2
+  rate-limit:
+    enabled: true
+    requests-per-second: 50
+    burst-capacity: 100
+  circuit-breaker:
+    enabled: true
+    failure-rate-threshold: 50
+    wait-duration-in-open-state-ms: 10000
+    sliding-window-size: 10
+  sticky-session:
+    enabled: false
+    cookie-name: LB_SESSION
+    ttl-seconds: 3600
+  servers:
+    - url: http://localhost:8081
+      weight: 1
+      name: server-1
+    - url: http://localhost:8082
+      weight: 2
+      name: server-2
+    - url: http://localhost:8083
+      weight: 1
+      name: server-3
+
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,info

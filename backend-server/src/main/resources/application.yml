@@ -1,0 +1,14 @@
+server:
+  port: ${SERVER_PORT:8081}
+
+backend:
+  name: ${BACKEND_NAME:server-1}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: always
